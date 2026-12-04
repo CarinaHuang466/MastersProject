@@ -85,4 +85,3 @@ with pd.ExcelWriter(xlsx_path) as writer:
     wide.to_excel(writer, sheet_name="Area_m2_by_date")
 
 print(f"Wrote {xlsx_path}")
-# %%
