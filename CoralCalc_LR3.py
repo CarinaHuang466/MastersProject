@@ -61,40 +61,28 @@ for dates, layer in surveys.items():
 
 df = pd.DataFrame(records)
 
-#%%
-# Change between dates, per class (negative = loss)
-g = df.groupby("Class", sort=False)["Area_m2"]
-prev = g.shift()
-first = g.transform("first")
+#%% group by and calculate change versus previous date and the first date
+all = df.groupby("Class", sort=False)["Area_m2"]
+prev = all.shift()               # same class, previous date
+first = all.transform("first")   # same class, first date
 
 df["Change_m2_vs_prev"] = df["Area_m2"] - prev
-df["Pct_change_vs_prev"] = 100 * (df["Area_m2"] - prev) / prev.where(prev != 0)
-df["Pct_change_vs_first"] = 100 * (df["Area_m2"] - first) / first.where(first != 0)
-df.loc[df["Date"] == next(iter(surveys)), "Pct_change_vs_first"] = None
+df["Pct_change_vs_prev"] = 100 * df["Change_m2_vs_prev"] / prev
+df["Pct_change_vs_first"] = 100 * (df["Area_m2"] - first) / first
 
 df = df.round(2)
 print(df.to_string(index=False))
 
-#%%
-# Write to Excel: long summary + area-by-date overview
-xlsx_path = out_folder / "palmata_class_area_change_LR3.xlsx"
+#%% writing to excel for better access
+
+xlsx_path = out_folder / "palmata_area_change_LR3.xlsx"
 
 wide = df.pivot(index="Class", columns="Date", values="Area_m2")
-wide = wide.reindex(df["Class"].unique())        # keep class order
+wide = wide.reindex(df["Class"].unique())
 
-def tidy(ws):
-    for cell in ws[1]:
-        cell.font = Font(bold=True)
-    ws.freeze_panes = "B2"
-    for col in ws.columns:
-        width = max(len(str(c.value)) if c.value is not None else 0 for c in col) + 2
-        ws.column_dimensions[col[0].column_letter].width = width
-
-with pd.ExcelWriter(xlsx_path, engine="openpyxl") as writer:
+with pd.ExcelWriter(xlsx_path) as writer:
     df.to_excel(writer, sheet_name="Summary", index=False)
     wide.to_excel(writer, sheet_name="Area_m2_by_date")
-    tidy(writer.sheets["Summary"])
-    tidy(writer.sheets["Area_m2_by_date"])
 
-print(f"\nWrote {xlsx_path}")
-print(f"Projected copies saved in {out_gdb}")
+print(f"Wrote {xlsx_path}")
+# %%
