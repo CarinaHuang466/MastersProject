@@ -1,22 +1,22 @@
-#%%
+#%% import all the libraries 
 import arcpy
 import pandas as pd
 from pathlib import Path
-from openpyxl.styles import Font
 
-try:
-    script_dir = Path(__file__).resolve().parent
-except NameError:                      # running cells in the Interactive Window
-    script_dir = Path.cwd()
+# create output folder path and all the paths to retrieve data and save script
+script_dir = Path(__file__).resolve().parent
 parent_dir = script_dir.parent
-aprx_path = parent_dir / "CoralBleachingV02.aprx"   # <- check this matches your project
+aprx_path = parent_dir / "CoralBleachingV02.aprx"
 data_folder = parent_dir / "data_cleaned"
 out_folder = parent_dir / "outputs"
 map_name = "Lews3"
 
-# Survey date -> shapefile name in data_cleaned, oldest first
+print(data_folder)
+print([p.name for p in data_folder.glob("*.shp")])
+
+# creating a dictionary to store file names and their corresponding dates
 surveys = {
-    "2023-08-23": "P_LR3_Aug_23_23_cleaned02.shp",
+    "2023-08-23": "P_LR_Aug_23_23_cleaned02.shp",
     "2024-01-20": "P_LR3_Jan_20_24_cleaned02.shp",
     "2024-11-04": "P_LR3_Nov_4_24_cleaned02.shp",
 }
@@ -26,55 +26,38 @@ classes = ["palmata", "palmata bleached", "other"]
 live_classes = ["palmata", "palmata bleached"]
 live_label = "Live coral (palmata + bleached)"
 
-out_sr = arcpy.SpatialReference(32620)   # WGS 84 / UTM 20N, area in m2
+out_sr = arcpy.SpatialReference(32620)
 arcpy.env.overwriteOutput = True
+out_gdb = parent_dir / "CoralBleachingV02.gdb"
 
-#%%
-aprx = arcpy.mp.ArcGISProject(str(aprx_path))
-out_gdb = aprx.defaultGeodatabase
-the_map = aprx.listMaps(map_name)[0]
-out_folder.mkdir(exist_ok=True)
-print(f"Project:    {aprx_path}\nData:       {data_folder}\nOutput GDB: {out_gdb}\n")
-print("Shapefiles found:", sorted(p.name for p in data_folder.glob("*.shp")), "\n")
 
-#%%
-def resolve(name):
-    """Find a shapefile in data_cleaned; fall back to a map layer of the same name."""
-    shp = data_folder / name
-    if arcpy.Exists(str(shp)):
-        return str(shp)
-    hits = the_map.listLayers(Path(name).stem)
-    if hits:
-        return hits[0].dataSource
-    raise ValueError(f"'{name}' not found in {data_folder} or in map '{map_name}'")
-
+#%% creating function to calculate area and fix geometry
 def area_where(fc, where):
-    """Sum of polygon areas (m2) matching the query."""
-    with arcpy.da.SearchCursor(fc, ["SHAPE@AREA"], where) as cur:
-        return sum(a for (a,) in cur)
+    total = 0
+    for row in arcpy.da.SearchCursor(fc, ['SHAPE@AREA'], where):
+        total += row[0]
+    return total
 
-def prep(tag, src):
-    """Project to UTM 20N and repair geometry."""
-    print(f"[{tag}] projecting and repairing")
-    out = str(Path(out_gdb) / f"prep_{tag.replace('-', '_')}")
-    arcpy.management.Project(src, out, out_sr)
+def fix(tag, shp_name):
+    out = str(out_gdb / f"fix_{tag.replace('-', '_')}")
+    arcpy.management.Project(str(data_folder / shp_name), out, out_sr)
     arcpy.management.RepairGeometry(out)
     return out
+
 
 #%%
 # Area and percent of total for every date
 records = []
-for tag, layer in surveys.items():
-    clean = prep(tag, resolve(layer))
-
+for dates, layer in surveys.items():
+    clean = fix(dates, layer)
     areas = {cls: area_where(clean, f"{class_field} = '{cls}'") for cls in classes}
     total = sum(areas.values())
-    areas[live_label] = sum(areas[c] for c in live_classes)
+    areas[live_label] = areas["palmata"] + areas["palmata bleached"]
     areas["Total"] = total
 
     for cls, a in areas.items():
-        records.append({"Date": tag, "Class": cls, "Area_m2": a,
-                        "Pct_of_total": 100 * a / total if total else None})
+        records.append({"Date": dates, "Class": cls, "Area_m2": a,
+                        "Pct_of_total": 100 * a / total})
 
 df = pd.DataFrame(records)
 
